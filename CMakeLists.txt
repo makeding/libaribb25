@@ -18,6 +18,7 @@ set(CMAKE_INSTALL_SO_NO_EXE False)
 
 project(libaribb25 VERSION 0.2.10 LANGUAGES C CXX)
 enable_language("CXX")
+include(CTest)
 
 include(GitRevision)
 include(GenerateExportHeader)
@@ -134,7 +135,9 @@ if(CMAKE_C_COMPILER_ID MATCHES "(GNU|Clang)")
 	set(CMAKE_SHARED_LINKER_FLAGS "-fvisibility=hidden")
 
 	if(UNIX AND NOT CYGWIN)
-		include(ElfInterp)
+		if(NOT APPLE)
+			include(ElfInterp)
+		endif()
 		set(CMAKE_C_FLAGS   "-fPIC ${CMAKE_C_FLAGS}")
 		set(CMAKE_CXX_FLAGS "-fPIC ${CMAKE_CXX_FLAGS}")
 		if(NOT APPLE)
@@ -353,6 +356,18 @@ elseif(WIN32)
 endif()
 
 # ---------- CPack ----------
+
+if(BUILD_TESTING)
+	add_executable(multi2-kat tests/multi2_kat.cc)
+	target_include_directories(multi2-kat PRIVATE aribb25)
+	target_link_libraries(multi2-kat PRIVATE aribb25-static)
+	add_test(NAME multi2-kat COMMAND multi2-kat)
+	if(NOT WIN32)
+		add_executable(b25-card-test tests/b_cas_card_test.c)
+		target_link_libraries(b25-card-test PRIVATE ${PCSC_LIBRARIES})
+		add_test(NAME b25-card-test COMMAND b25-card-test)
+	endif()
+endif()
 
 # CPack を使用して Debian パッケージをビルドする際は、常に `cmake -B build -DCMAKE_INSTALL_PREFIX=/usr` と実行しなければならない
 # CMAKE_INSTALL_PREFIX はデフォルトで /usr/local に設定されているが、何らかの理由でライブラリを /usr/lib に配置する Debian パッケージが生成されてしまう

@@ -49,7 +49,8 @@ typedef struct {
 	B_CAS_PWR_ON_CTRL_INFO  pwc;
 	int32_t                 pwc_max;
 
-	int                     acas;
+	int                     acas; /* requested mode; -1 means automatic */
+	int                     active_acas;
 } B_CAS_CARD_PRIVATE_DATA;
 
 /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -145,7 +146,7 @@ B_CAS_CARD *create_b_cas_card(void)
 
 static TCHAR pattern[1024] = _T("");
 int override_card_reader_name_pattern(const TCHAR * name) {
-	if (_tcslen(name) > 0 && _tcslen(name) < 1024) {
+	if (name != NULL && _tcslen(name) > 0 && _tcslen(name) < 1024) {
 		_tcscpy(pattern, name);
 		return 0;
 	} else {
@@ -232,8 +233,9 @@ static int init_b_cas_card(void *bcas)
 static int init_b_cas_card_with_name(void *bcas, const TCHAR * card_reader_name)
 {
 	int m;
+	size_t reader_bytes;
 	long ret;
-	unsigned long len;
+	DWORD len;
 	int acas;
 	int is_auto_acas_mode;
 
@@ -262,15 +264,17 @@ static int init_b_cas_card_with_name(void *bcas, const TCHAR * card_reader_name)
 		return B_CAS_CARD_ERROR_NO_SMART_CARD_READER;
 	}
 	len += 256;
+	/* Keep the following int64_t ID array aligned, also in Unicode builds. */
+	reader_bytes = (sizeof(TCHAR)*len + sizeof(int64_t)-1) & ~(sizeof(int64_t)-1);
 
-	m = (sizeof(TCHAR)*len) + (2*B_CAS_BUFFER_MAX) + (sizeof(int64_t)*16) + (sizeof(B_CAS_PWR_ON_CTRL)*16);
+	m = reader_bytes + (2*B_CAS_BUFFER_MAX) + (sizeof(int64_t)*16) + (sizeof(B_CAS_PWR_ON_CTRL)*16);
 	prv->pool = (uint8_t *)malloc(m);
 	if(prv->pool == NULL){
 		return B_CAS_CARD_ERROR_NO_ENOUGH_MEMORY;
 	}
 
 	prv->reader = (LPTSTR)(prv->pool);
-	prv->sbuf = prv->pool + len;
+	prv->sbuf = prv->pool + reader_bytes;
 	prv->rbuf = prv->sbuf + B_CAS_BUFFER_MAX;
 	prv->id.data = (int64_t *)(prv->rbuf + B_CAS_BUFFER_MAX);
 	prv->id_max = 16;
@@ -345,6 +349,7 @@ retry:
 		fprintf(stderr, "libaribb25: ACAS detected.\n");
 #endif
 	}
+	prv->active_acas = acas;
 	if(is_auto_acas_mode != 0){
 		prv->acas = -1;
 	}else{
@@ -375,8 +380,8 @@ static int get_id_b_cas_card(void *bcas, B_CAS_ID *dst)
 {
 	long ret;
 
-	unsigned long slen;
-	unsigned long rlen;
+	DWORD slen;
+	DWORD rlen;
 
 	int i,num;
 
@@ -396,7 +401,7 @@ static int get_id_b_cas_card(void *bcas, B_CAS_ID *dst)
 
 	slen = sizeof(CARD_ID_INFORMATION_ACQUIRE_CMD);
 	memcpy(prv->sbuf, CARD_ID_INFORMATION_ACQUIRE_CMD, slen);
-	if(prv->acas > 0){
+	if(prv->active_acas > 0){
 		prv->sbuf[3] = 0x01;
 	}
 	rlen = B_CAS_BUFFER_MAX;
@@ -419,7 +424,9 @@ static int get_id_b_cas_card(void *bcas, B_CAS_ID *dst)
 		}
 	}
 
-	p += 1;
+	/* Storage growth may have moved the response buffer. */
+	p = prv->rbuf + 7;
+	tail = prv->rbuf + rlen;
 	for(i=0;i<num;i++){
 		if( p+10 > tail ){
 			return B_CAS_CARD_ERROR_TRANSMIT_FAILED;
@@ -445,19 +452,19 @@ static int get_pwr_on_ctrl_b_cas_card(void *bcas, B_CAS_PWR_ON_CTRL_INFO *dst)
 
 	long ret;
 
-	unsigned long slen;
-	unsigned long rlen;
+	DWORD slen;
+	DWORD rlen;
 
 	int i,num,code;
 
 	B_CAS_CARD_PRIVATE_DATA *prv;
 
-	memset(dst, 0, sizeof(B_CAS_PWR_ON_CTRL_INFO));
-
 	prv = private_data(bcas);
 	if( (prv == NULL) || (dst == NULL) ){
 		return B_CAS_CARD_ERROR_INVALID_PARAMETER;
 	}
+
+	memset(dst, 0, sizeof(*dst));
 
 	if(prv->card == 0){
 		return B_CAS_CARD_ERROR_NOT_INITIALIZED;
@@ -465,7 +472,7 @@ static int get_pwr_on_ctrl_b_cas_card(void *bcas, B_CAS_PWR_ON_CTRL_INFO *dst)
 
 	slen = sizeof(POWER_ON_CONTROL_INFORMATION_REQUEST_CMD);
 	memcpy(prv->sbuf, POWER_ON_CONTROL_INFORMATION_REQUEST_CMD, slen);
-	if(prv->acas > 0){
+	if(prv->active_acas > 0){
 		prv->sbuf[3] = 0x01;
 	}
 	prv->sbuf[5] = 0;
@@ -517,8 +524,8 @@ static int proc_ecm_b_cas_card(void *bcas, B_CAS_ECM_RESULT *dst, uint8_t *src, 
 	int retry_count;
 
 	long ret;
-	unsigned long slen;
-	unsigned long rlen;
+	DWORD slen;
+	DWORD rlen;
 
 	B_CAS_CARD_PRIVATE_DATA *prv;
 
@@ -526,7 +533,7 @@ static int proc_ecm_b_cas_card(void *bcas, B_CAS_ECM_RESULT *dst, uint8_t *src, 
 	if( (prv == NULL) ||
 			(dst == NULL) ||
 			(src == NULL) ||
-			(len < 1) ){
+			(len < 1) || (len > 255) ){
 		return B_CAS_CARD_ERROR_INVALID_PARAMETER;
 	}
 
@@ -535,7 +542,7 @@ static int proc_ecm_b_cas_card(void *bcas, B_CAS_ECM_RESULT *dst, uint8_t *src, 
 	}
 
 	slen = setup_ecm_receive_command(prv->sbuf, src, len);
-	if(prv->acas > 0){
+	if(prv->active_acas > 0){
 		prv->sbuf[3] = 0x02;
 	}
 	rlen = B_CAS_BUFFER_MAX;
@@ -590,6 +597,10 @@ static int proc_ecm_b_cas_card(void *bcas, B_CAS_ECM_RESULT *dst, uint8_t *src, 
  		}
  	}
 #else
+	/* A successful payload return code cannot override an APDU failure. */
+	if(load_be_uint16(prv->rbuf+23) != 0x9000){
+		return B_CAS_CARD_ERROR_TRANSMIT_FAILED;
+	}
 	memcpy(dst->scramble_key, prv->rbuf+6, 16);
 	dst->return_code = load_be_uint16(prv->rbuf+4);
 #endif
@@ -607,15 +618,15 @@ static int proc_emm_b_cas_card(void *bcas, uint8_t *src, int len)
 	int retry_count;
 
 	long ret;
-	unsigned long slen;
-	unsigned long rlen;
+	DWORD slen;
+	DWORD rlen;
 
 	B_CAS_CARD_PRIVATE_DATA *prv;
 
 	prv = private_data(bcas);
 	if( (prv == NULL) ||
 			(src == NULL) ||
-			(len < 1) ){
+			(len < 1) || (len > 255) ){
 		return B_CAS_CARD_ERROR_INVALID_PARAMETER;
 	}
 
@@ -624,14 +635,14 @@ static int proc_emm_b_cas_card(void *bcas, uint8_t *src, int len)
 	}
 
 	slen = setup_emm_receive_command(prv->sbuf, src, len);
-	if(prv->acas > 0){
+	if(prv->active_acas > 0){
 		prv->sbuf[3] = 0x01;
 	}
 	rlen = B_CAS_BUFFER_MAX;
 
 	retry_count = 0;
 	ret = SCardTransmit(prv->card, SCARD_PCI_T1, prv->sbuf, slen, NULL, prv->rbuf, &rlen);
-	while( ((ret != SCARD_S_SUCCESS) || (rlen < 6)) && (retry_count < 2) ){
+	while( ((ret != SCARD_S_SUCCESS) || (rlen < 8)) && (retry_count < 2) ){
 		retry_count += 1;
 //		if(!connect_card(prv, prv->reader)){
 //			continue;
@@ -642,7 +653,9 @@ static int proc_emm_b_cas_card(void *bcas, uint8_t *src, int len)
 		ret = SCardTransmit(prv->card, SCARD_PCI_T1, prv->sbuf, slen, NULL, prv->rbuf, &rlen);
 	}
 
-	if( (ret != SCARD_S_SUCCESS) || (rlen < 6) ){
+	if( (ret != SCARD_S_SUCCESS) || (rlen < 8) ||
+	    (load_be_uint16(prv->rbuf+4) != 0x2100) ||
+	    (load_be_uint16(prv->rbuf+6) != 0x9000) ){
 		return B_CAS_CARD_ERROR_TRANSMIT_FAILED;
 	}
 
@@ -661,6 +674,7 @@ static int set_acas_mode_b_cas_card(void *bcas, int enable)
 		return B_CAS_CARD_ERROR_INVALID_PARAMETER;
 	}
 	prv->acas = enable;
+	prv->active_acas = enable;
 	return 0;
 }
 
@@ -707,6 +721,11 @@ static void teardown(B_CAS_CARD_PRIVATE_DATA *prv)
 	prv->rbuf = NULL;
 	prv->id.data = NULL;
 	prv->id_max = 0;
+	prv->id.count = 0;
+	prv->pwc.data = NULL;
+	prv->pwc.count = 0;
+	prv->pwc_max = 0;
+	prv->active_acas = 0;
 }
 
 static int change_id_max(B_CAS_CARD_PRIVATE_DATA *prv, int max)
@@ -716,7 +735,7 @@ static int change_id_max(B_CAS_CARD_PRIVATE_DATA *prv, int max)
 	int pwctrl_size;
 
 	uint8_t *p;
-	uint8_t *old_reader;
+	intptr_t reader_offset;
 	uint8_t *old_pwctrl;
 
 	reader_size = prv->sbuf - prv->pool;
@@ -731,17 +750,17 @@ static int change_id_max(B_CAS_CARD_PRIVATE_DATA *prv, int max)
 		return B_CAS_CARD_ERROR_NO_ENOUGH_MEMORY;
 	}
 
-	old_reader = (uint8_t *)(prv->reader);
+	reader_offset = (uint8_t *)prv->reader - prv->pool;
+	memcpy(p, prv->pool, reader_size + 2*B_CAS_BUFFER_MAX);
 	old_pwctrl = (uint8_t *)(prv->pwc.data);
 
-	prv->reader = (LPTSTR)p;
-	prv->sbuf = prv->pool + reader_size;
+	prv->reader = (LPTSTR)(p + reader_offset);
+	prv->sbuf = p + reader_size;
 	prv->rbuf = prv->sbuf + B_CAS_BUFFER_MAX;
 	prv->id.data = (int64_t *)(prv->rbuf + B_CAS_BUFFER_MAX);
 	prv->id_max = max;
 	prv->pwc.data = (B_CAS_PWR_ON_CTRL *)(prv->id.data + prv->id_max);
 
-	memcpy(prv->reader, old_reader, reader_size);
 	memcpy(prv->pwc.data, old_pwctrl, pwctrl_size);
 
 	free(prv->pool);
@@ -757,7 +776,7 @@ static int change_pwc_max(B_CAS_CARD_PRIVATE_DATA *prv, int max)
 	int cardid_size;
 
 	uint8_t *p;
-	uint8_t *old_reader;
+	intptr_t reader_offset;
 	uint8_t *old_cardid;
 
 	reader_size = prv->sbuf - prv->pool;
@@ -772,17 +791,17 @@ static int change_pwc_max(B_CAS_CARD_PRIVATE_DATA *prv, int max)
 		return B_CAS_CARD_ERROR_NO_ENOUGH_MEMORY;
 	}
 
-	old_reader = (uint8_t *)(prv->reader);
+	reader_offset = (uint8_t *)prv->reader - prv->pool;
+	memcpy(p, prv->pool, reader_size + 2*B_CAS_BUFFER_MAX);
 	old_cardid = (uint8_t *)(prv->id.data);
 
-	prv->reader = (LPTSTR)p;
-	prv->sbuf = prv->pool + reader_size;
+	prv->reader = (LPTSTR)(p + reader_offset);
+	prv->sbuf = p + reader_size;
 	prv->rbuf = prv->sbuf + B_CAS_BUFFER_MAX;
 	prv->id.data = (int64_t *)(prv->rbuf + B_CAS_BUFFER_MAX);
 	prv->pwc.data = (B_CAS_PWR_ON_CTRL *)(prv->id.data + prv->id_max);
 	prv->pwc_max = max;
 
-	memcpy(prv->reader, old_reader, reader_size);
 	memcpy(prv->id.data, old_cardid, cardid_size);
 
 	free(prv->pool);
@@ -796,7 +815,7 @@ static int connect_card(B_CAS_CARD_PRIVATE_DATA *prv, LPCTSTR reader_name, int a
 	int m,n;
 
 	long ret;
-	unsigned long rlen,protocol;
+	DWORD rlen,protocol;
 
 	uint8_t *p;
 
