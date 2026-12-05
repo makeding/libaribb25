@@ -74,6 +74,10 @@ extern "C" {
 #endif
 extern B_CAS_CARD *create_b_cas_card(void);
 extern int override_card_reader_name_pattern(const TCHAR * name);
+/* Available when built with LIBARIBB61_SOURCE_DIR. */
+extern int b25_proxy_set_endpoint(const char *endpoint);
+extern B_CAS_CARD *create_proxy_b_cas_card(void);
+extern int override_proxy_card_reader_name_pattern(const TCHAR *name);
 
 #ifdef __cplusplus
 }
