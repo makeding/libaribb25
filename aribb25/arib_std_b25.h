@@ -10,6 +10,21 @@ typedef struct {
 } ARIB_STD_B25_BUFFER;
 
 typedef struct {
+	int common;
+	uint16_t ca_system_id;
+	uint8_t card_id[6];
+	uint8_t broadcaster_id;
+	uint8_t message_id;
+	uint16_t fixed_message_id;
+	uint8_t version;
+	uint8_t format_version;
+	const uint8_t *data;
+	uint32_t size;
+} ARIB_STD_B25_MAIL_MESSAGE;
+
+typedef void (*ARIB_STD_B25_MAIL_CALLBACK)(void *opaque, const ARIB_STD_B25_MAIL_MESSAGE *message);
+
+typedef struct {
 
 	int32_t  program_number; /* channel */
 
@@ -59,6 +74,7 @@ extern "C" {
 #endif
 
 extern ARIB_STD_B25 *create_arib_std_b25(void);
+extern int arib_std_b25_set_mail_callback(ARIB_STD_B25 *ctx, ARIB_STD_B25_MAIL_CALLBACK callback, void *opaque);
 
 #ifdef USE_BENCHMARK
 extern int test_multi2_decryption(void *std_b25, int64_t *time, int32_t instructin, int32_t round);

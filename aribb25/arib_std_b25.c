@@ -131,6 +131,8 @@ typedef struct {
 
 	int32_t            emm_pid;
 	TS_SECTION_PARSER *emm;
+	ARIB_STD_B25_MAIL_CALLBACK mail_callback;
+	void              *mail_opaque;
 
 	TS_WORK_BUFFER     sbuf;
 	TS_WORK_BUFFER     dbuf;
@@ -831,7 +833,7 @@ static int flush_arib_std_b25(void *std_b25)
 				goto LAST;
 			}
 		}else if(prv->map[pid].type == PID_MAP_TYPE_EMM){
-			if( prv->emm_proc_on == 0){
+			if( prv->emm_proc_on == 0 && prv->mail_callback == NULL){
 				goto NEXT;
 			}
 			if( prv->emm == NULL ){
@@ -2353,7 +2355,7 @@ static int proc_arib_std_b25(ARIB_STD_B25_PRIVATE_DATA *prv)
 				return r;
 			}
 		}else if(prv->map[pid].type == PID_MAP_TYPE_EMM){
-			if( prv->emm_proc_on == 0){
+			if( prv->emm_proc_on == 0 && prv->mail_callback == NULL){
 				goto NEXT;
 			}
 			if( prv->emm == NULL ){
@@ -2500,6 +2502,66 @@ LAST:
 	return r;
 }
 
+int arib_std_b25_set_mail_callback(ARIB_STD_B25 *ctx, ARIB_STD_B25_MAIL_CALLBACK callback, void *opaque)
+{
+	ARIB_STD_B25_PRIVATE_DATA *prv = private_data(ctx);
+	if(prv == NULL) return ARIB_STD_B25_ERROR_INVALID_PARAM;
+	prv->mail_callback = callback;
+	prv->mail_opaque = opaque;
+	return 0;
+}
+
+static int proc_emm_message(ARIB_STD_B25_PRIVATE_DATA *prv, TS_SECTION *sect)
+{
+	uint8_t *p = sect->data, *end = sect->tail - 4;
+	ARIB_STD_B25_MAIL_MESSAGE message;
+	memset(&message, 0, sizeof(message));
+	message.ca_system_id = (uint16_t)prv->ca_system_id;
+	if(sect->hdr.table_id_extension != 0){
+		if(end - p < 9) return ARIB_STD_B25_ERROR_EMM_PARSE_FAILURE;
+		int length = (p[7] << 8) | p[8];
+		if(end - p != 9 + length) return ARIB_STD_B25_ERROR_EMM_PARSE_FAILURE;
+		message.common = 1;
+		message.fixed_message_id = (uint16_t)sect->hdr.table_id_extension;
+		message.version = (uint8_t)sect->hdr.version_number;
+		message.broadcaster_id = p[0];
+		message.format_version = p[6];
+		message.data = p + 9;
+		message.size = (uint32_t)length;
+		prv->mail_callback(prv->mail_opaque, &message);
+		return 0;
+	}
+	while(p < end){
+		if(end - p < 12) return ARIB_STD_B25_ERROR_EMM_PARSE_FAILURE;
+		int length = (p[6] << 8) | p[7];
+		if(length < 4 || length > end - p - 8) return ARIB_STD_B25_ERROR_EMM_PARSE_FAILURE;
+		int64_t id = 0;
+		for(int i = 0; i < 6; ++i) id = (id << 8) | p[i];
+		for(int i = 0; i < prv->casid.count; ++i){
+			if(id != prv->casid.data[i] || p[11] != 2) continue;
+			uint8_t decoded[4096];
+			int decoded_length = sizeof(decoded);
+			message.common = 0;
+			memcpy(message.card_id, p, 6);
+			message.broadcaster_id = p[9];
+			message.message_id = p[10];
+			if(p[8] == 0xff){
+				message.data = p + 12;
+				message.size = (uint32_t)(length - 4);
+			}else{
+				if(prv->bcas->proc_emm_message(prv->bcas, p, p[8], p[9], p[11],
+					p + 12, length - 4, decoded, &decoded_length) < 0)
+					return ARIB_STD_B25_ERROR_EMM_PROC_FAILURE;
+				message.data = decoded;
+				message.size = (uint32_t)decoded_length;
+			}
+			prv->mail_callback(prv->mail_opaque, &message);
+		}
+		p += 8 + length;
+	}
+	return 0;
+}
+
 static int proc_emm(ARIB_STD_B25_PRIVATE_DATA *prv)
 {
 	int r;
@@ -2530,12 +2592,16 @@ static int proc_emm(ARIB_STD_B25_PRIVATE_DATA *prv)
 		}
 
 		if(sect.hdr.table_id == TS_SECTION_ID_EMM_MESSAGE){
-			/* EMM_MESSAGE is not supported */
+			if(prv->mail_callback != NULL){
+				r = proc_emm_message(prv, &sect);
+				if(r < 0) goto LAST;
+			}
 			goto NEXT;
 		}else if(sect.hdr.table_id != TS_SECTION_ID_EMM_S){
 			r = ARIB_STD_B25_WARN_TS_SECTION_ID_MISSMATCH;
 			goto LAST;
 		}
+		if(prv->emm_proc_on == 0) goto NEXT;
 
 		head = sect.data;
 		tail = sect.tail - 4;

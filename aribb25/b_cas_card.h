@@ -61,6 +61,11 @@ typedef struct {
 	int (* proc_emm)(void *bcas, uint8_t *src, int len);
 
 	int (* set_acas_mode)(void *bcas, int enable);
+
+	/* Decode one addressed EMM individual message into caller-owned storage. */
+	int (* proc_emm_message)(void *bcas, const uint8_t *card_id,
+		uint8_t protocol, uint8_t broadcaster, uint8_t control,
+		const uint8_t *src, int len, uint8_t *dst, int *dst_len);
 } B_CAS_CARD;
 
 #ifdef __cplusplus

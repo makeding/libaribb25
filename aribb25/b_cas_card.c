@@ -51,6 +51,7 @@ typedef struct {
 
 	int                     acas; /* requested mode; -1 means automatic */
 	int                     active_acas;
+	int                     message_partition_length;
 } B_CAS_CARD_PRIVATE_DATA;
 
 /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -109,6 +110,9 @@ static int get_id_b_cas_card(void *bcas, B_CAS_ID *dst);
 static int get_pwr_on_ctrl_b_cas_card(void *bcas, B_CAS_PWR_ON_CTRL_INFO *dst);
 static int proc_ecm_b_cas_card(void *bcas, B_CAS_ECM_RESULT *dst, uint8_t *src, int len);
 static int proc_emm_b_cas_card(void *bcas, uint8_t *src, int len);
+static int proc_emm_message_b_cas_card(void *bcas, const uint8_t *card_id,
+	uint8_t protocol, uint8_t broadcaster, uint8_t control,
+	const uint8_t *src, int len, uint8_t *dst, int *dst_len);
 static int set_acas_mode_b_cas_card(void *bcas, int enable);
 
 /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -140,6 +144,7 @@ B_CAS_CARD *create_b_cas_card(void)
 	r->proc_ecm = proc_ecm_b_cas_card;
 	r->proc_emm = proc_emm_b_cas_card;
 	r->set_acas_mode = set_acas_mode_b_cas_card;
+	r->proc_emm_message = proc_emm_message_b_cas_card;
 
 	return r;
 }
@@ -678,6 +683,44 @@ static int set_acas_mode_b_cas_card(void *bcas, int enable)
 	return 0;
 }
 
+static int proc_emm_message_b_cas_card(void *bcas, const uint8_t *card_id,
+	uint8_t protocol, uint8_t broadcaster, uint8_t control,
+	const uint8_t *src, int len, uint8_t *dst, int *dst_len)
+{
+	B_CAS_CARD_PRIVATE_DATA *prv = private_data(bcas);
+	int offset = 0, written = 0, capacity = *dst_len;
+	if(prv == NULL || prv->card == 0 || prv->message_partition_length <= 0)
+		return B_CAS_CARD_ERROR_NOT_INITIALIZED;
+	while(offset < len){
+		int part = len - offset;
+		if(part > prv->message_partition_length) part = prv->message_partition_length;
+		prv->sbuf[0] = 0x90;
+		prv->sbuf[1] = 0x38;
+		prv->sbuf[2] = 0;
+		prv->sbuf[3] = prv->active_acas ? 1 : 0;
+		prv->sbuf[4] = (uint8_t)(part + 9);
+		memcpy(prv->sbuf + 5, card_id, 6);
+		prv->sbuf[11] = protocol;
+		prv->sbuf[12] = broadcaster;
+		prv->sbuf[13] = control;
+		memcpy(prv->sbuf + 14, src + offset, part);
+		prv->sbuf[14 + part] = 0;
+		DWORD rlen = B_CAS_BUFFER_MAX;
+		long ret = SCardTransmit(prv->card, SCARD_PCI_T1, prv->sbuf, part + 15,
+			NULL, prv->rbuf, &rlen);
+		if(ret != SCARD_S_SUCCESS || rlen < 8 ||
+			load_be_uint16(prv->rbuf + 4) != 0x2100 ||
+			load_be_uint16(prv->rbuf + rlen - 2) != 0x9000 ||
+			(int)rlen - 8 > capacity - written)
+			return B_CAS_CARD_ERROR_TRANSMIT_FAILED;
+		memcpy(dst + written, prv->rbuf + 6, rlen - 8);
+		written += rlen - 8;
+		offset += part;
+	}
+	*dst_len = written;
+	return 0;
+}
+
 /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
  private method implementation
  ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
@@ -869,6 +912,7 @@ static int connect_card(B_CAS_CARD_PRIVATE_DATA *prv, LPCTSTR reader_name, int a
 	prv->stat.bcas_card_id = load_be_uint48(p+8);
 	prv->stat.card_status = load_be_uint16(p+2);
 	prv->stat.ca_system_id = load_be_uint16(p+6);
+	prv->message_partition_length = p[15];
 #endif
 
 	return 1;

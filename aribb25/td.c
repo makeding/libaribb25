@@ -31,6 +31,22 @@
 #include "arib_std_b25_error_code.h"
 #include "b_cas_card.h"
 
+#if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
+static void mail_event(void *opaque, const ARIB_STD_B25_MAIL_MESSAGE *m)
+{
+	FILE *out = (FILE *)opaque;
+	fprintf(out, "{\"system\":\"B25\",\"caSystemId\":%u,\"cardId\":\"", m->ca_system_id);
+	for(int i = 0; i < 6; ++i) fprintf(out, "%02x", m->card_id[i]);
+	fprintf(out, "\",\"common\":%s,\"broadcasterId\":%u,\"messageId\":%u,"
+		"\"fixedMessageId\":%u,\"version\":%u,\"formatVersion\":%u,\"data\":\"",
+		m->common ? "true" : "false", m->broadcaster_id, m->message_id,
+		m->fixed_message_id, m->version, m->format_version);
+	for(uint32_t i = 0; i < m->size; ++i) fprintf(out, "%02x", m->data[i]);
+	fputs("\"}\n", out);
+	fflush(out);
+}
+#endif
+
 typedef struct {
 	int32_t round;
 	int32_t strip;
@@ -336,6 +352,14 @@ static void test_arib_std_b25(const TCHAR *src, const TCHAR *dst, OPTION *opt)
 		_ftprintf(stderr, _T("error - failed on create_arib_std_b25()\n"));
 		goto LAST;
 	}
+
+#if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
+	const char *mail_fd = getenv("MIRAKURUN_MAIL_FD");
+	if(mail_fd){
+		FILE *mail = fdopen(atoi(mail_fd), "w");
+		if(mail == NULL || arib_std_b25_set_mail_callback(b25, mail_event, mail) < 0) goto LAST;
+	}
+#endif
 
 	code = b25->set_multi2_round(b25, opt->round);
 	if(code < 0){
