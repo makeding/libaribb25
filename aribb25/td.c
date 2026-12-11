@@ -32,6 +32,44 @@
 #include "b_cas_card.h"
 
 #if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
+
+static int mirakurun_ancestor(void)
+{
+	pid_t pid = getppid();
+	while(pid > 1){
+#if defined(__linux__)
+		char path[64], value[1024];
+		snprintf(path, sizeof(path), "/proc/%ld/cmdline", (long)pid);
+		FILE *file = fopen(path, "r");
+		if(!file) return 0;
+		size_t len = fread(value, 1, sizeof(value) - 1, file);
+		fclose(file);
+		value[len] = 0;
+		if(strcmp(value, "Mirakurun: Server") == 0) return 1;
+		snprintf(path, sizeof(path), "/proc/%ld/stat", (long)pid);
+		file = fopen(path, "r");
+		if(!file) return 0;
+		char *line = fgets(value, sizeof(value), file);
+		fclose(file);
+		char *end = line ? strrchr(value, ')') : NULL;
+		long parent;
+		if(!end || sscanf(end + 1, " %*c %ld", &parent) != 1) return 0;
+		pid = (pid_t)parent;
+#elif defined(__APPLE__)
+		struct proc_bsdinfo info;
+		if(proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) return 0;
+		if(strncmp(info.pbi_comm, "Mirakurun: Serv", 15) == 0) return 1;
+		pid = (pid_t)info.pbi_ppid;
+#else
+		return 0;
+#endif
+	}
+	return 0;
+}
+
 static void mail_event(void *opaque, const ARIB_STD_B25_MAIL_MESSAGE *m)
 {
 	FILE *out = (FILE *)opaque;
@@ -410,9 +448,8 @@ static void test_arib_std_b25(const TCHAR *src, const TCHAR *dst, OPTION *opt)
 	}
 
 #if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
-	const char *mail_fd = getenv("MIRAKURUN_MAIL_FD");
-	if(mail_fd){
-		FILE *mail = fdopen(atoi(mail_fd), "w");
+	if(mirakurun_ancestor() && fcntl(4, F_GETFD) != -1){
+		FILE *mail = fdopen(4, "w");
 		if(mail == NULL || arib_std_b25_set_mail_callback(b25, mail_event, mail) < 0) goto LAST;
 		fputs("{\"ready\":true}\n", mail);
 		fflush(mail);
