@@ -2550,8 +2550,14 @@ static int proc_emm_message(ARIB_STD_B25_PRIVATE_DATA *prv, TS_SECTION *sect)
 				message.size = (uint32_t)(length - 4);
 			}else{
 				if(prv->bcas->proc_emm_message(prv->bcas, p, p[8], p[9], p[11],
-					p + 12, length - 4, decoded, &decoded_length) < 0)
-					return ARIB_STD_B25_ERROR_EMM_PROC_FAILURE;
+					p + 12, length - 4, decoded, &decoded_length) < 0){
+					message.error = ARIB_STD_B25_ERROR_EMM_PROC_FAILURE;
+					message.data = NULL;
+					message.size = 0;
+					prv->mail_callback(prv->mail_opaque, &message);
+					message.error = 0;
+					continue;
+				}
 				message.data = decoded;
 				message.size = (uint32_t)decoded_length;
 			}

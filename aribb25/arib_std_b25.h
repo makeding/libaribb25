@@ -18,6 +18,7 @@ typedef struct {
 	uint16_t fixed_message_id;
 	uint8_t version;
 	uint8_t format_version;
+	int error;
 	const uint8_t *data;
 	uint32_t size;
 } ARIB_STD_B25_MAIL_MESSAGE;

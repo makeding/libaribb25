@@ -37,9 +37,9 @@ static void mail_event(void *opaque, const ARIB_STD_B25_MAIL_MESSAGE *m)
 	FILE *out = (FILE *)opaque;
 	fprintf(out, "{\"system\":\"B25\",\"caSystemId\":%u,\"cardId\":\"", m->ca_system_id);
 	for(int i = 0; i < 6; ++i) fprintf(out, "%02x", m->card_id[i]);
-	fprintf(out, "\",\"common\":%s,\"broadcasterId\":%u,\"messageId\":%u,"
+	fprintf(out, "\",\"error\":%d,\"common\":%s,\"broadcasterId\":%u,\"messageId\":%u,"
 		"\"fixedMessageId\":%u,\"version\":%u,\"formatVersion\":%u,\"data\":\"",
-		m->common ? "true" : "false", m->broadcaster_id, m->message_id,
+		m->error, m->common ? "true" : "false", m->broadcaster_id, m->message_id,
 		m->fixed_message_id, m->version, m->format_version);
 	for(uint32_t i = 0; i < m->size; ++i) fprintf(out, "%02x", m->data[i]);
 	fputs("\"}\n", out);
@@ -358,6 +358,8 @@ static void test_arib_std_b25(const TCHAR *src, const TCHAR *dst, OPTION *opt)
 	if(mail_fd){
 		FILE *mail = fdopen(atoi(mail_fd), "w");
 		if(mail == NULL || arib_std_b25_set_mail_callback(b25, mail_event, mail) < 0) goto LAST;
+		fputs("{\"ready\":true}\n", mail);
+		fflush(mail);
 	}
 #endif
 

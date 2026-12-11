@@ -59,7 +59,7 @@ LONG test_transmit(SCARDHANDLE card, const SCARD_IO_REQUEST *send_pci,
         if (command[3] == 0) ++init_bcas; else ++init_acas;
         if (acas_only && command[3] == 0) return -1;
         CHECK(command[3] == (acas_only ? 2 : 0));
-        n = 58; response[4] = 0x21; response[6] = 0; response[7] = 5;
+        n = 58; response[4] = 0x21; response[6] = 0; response[7] = 5; response[15] = 8;
         break;
     case 0x32:
         CHECK(command[3] == (acas_only ? 1 : 0));
@@ -84,6 +84,14 @@ LONG test_transmit(SCARDHANDLE card, const SCARD_IO_REQUEST *send_pci,
         CHECK(length == (DWORD)command[4] + 6);
         n = emm_length; response[4] = emm_code >> 8; response[5] = emm_code;
         response[6] = emm_sw >> 8; response[7] = emm_sw;
+        break;
+    case 0x38:
+        CHECK(command[3] == (acas_only ? 1 : 0));
+        CHECK(length == (DWORD)command[4] + 6 && command[4] <= 17);
+        n = 8 + command[4] - 9;
+        response[4] = 0x21;
+        memcpy(response + 6, command + 14, command[4] - 9);
+        response[n - 2] = 0x90;
         break;
     default: CHECK(0);
     }
@@ -123,6 +131,10 @@ int main(void) {
     CHECK(card->proc_ecm(card, &ecm, payload, 1) == B_CAS_CARD_ERROR_TRANSMIT_FAILED);
     ecm_sw = 0x9000;
     CHECK(card->proc_emm(card, payload, 255) == 0);
+    unsigned char decoded[32], id[6] = {1, 2, 3, 4, 5, 6};
+    int decoded_length = sizeof(decoded);
+    CHECK(card->proc_emm_message(card, id, 1, 2, 2, payload, 19, decoded, &decoded_length) == 0);
+    CHECK(decoded_length == 19 && !memcmp(decoded, payload, 19));
     int before = transmissions;
     const int invalid_lengths[] = {-1, 0, 256, 4096, 2147483647};
     for (unsigned i = 0; i < sizeof(invalid_lengths)/sizeof(invalid_lengths[0]); ++i) {
