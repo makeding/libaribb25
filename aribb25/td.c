@@ -353,16 +353,6 @@ static void test_arib_std_b25(const TCHAR *src, const TCHAR *dst, OPTION *opt)
 		goto LAST;
 	}
 
-#if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
-	const char *mail_fd = getenv("MIRAKURUN_MAIL_FD");
-	if(mail_fd){
-		FILE *mail = fdopen(atoi(mail_fd), "w");
-		if(mail == NULL || arib_std_b25_set_mail_callback(b25, mail_event, mail) < 0) goto LAST;
-		fputs("{\"ready\":true}\n", mail);
-		fflush(mail);
-	}
-#endif
-
 	code = b25->set_multi2_round(b25, opt->round);
 	if(code < 0){
 		_ftprintf(stderr, _T("error - failed on ARIB_STD_B25::set_multi2_round() : code=%d\n"), code);
@@ -418,6 +408,16 @@ static void test_arib_std_b25(const TCHAR *src, const TCHAR *dst, OPTION *opt)
 		_ftprintf(stderr, _T("error - failed on ARIB_STD_B25::set_b_cas_card() : code=%d\n"), code);
 		goto LAST;
 	}
+
+#if !defined(_WIN32) && !defined(ENABLE_ARIB_STD_B1)
+	const char *mail_fd = getenv("MIRAKURUN_MAIL_FD");
+	if(mail_fd){
+		FILE *mail = fdopen(atoi(mail_fd), "w");
+		if(mail == NULL || arib_std_b25_set_mail_callback(b25, mail_event, mail) < 0) goto LAST;
+		fputs("{\"ready\":true}\n", mail);
+		fflush(mail);
+	}
+#endif
 
 #ifndef ENABLE_ARIB_STREAM_TEST
 	dfd = _topen(dst, _O_BINARY|_O_WRONLY|_O_SEQUENTIAL|_O_CREAT|_O_TRUNC, _S_IREAD|_S_IWRITE);
