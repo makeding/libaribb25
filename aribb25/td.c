@@ -38,6 +38,9 @@
 
 static int mirakurun_ancestor(void)
 {
+#ifdef MAIL_CLI_TEST
+	return 1;
+#else
 	pid_t pid = getppid();
 	while(pid > 1){
 #if defined(__linux__)
@@ -68,6 +71,7 @@ static int mirakurun_ancestor(void)
 #endif
 	}
 	return 0;
+#endif
 }
 
 static void mail_event(void *opaque, const ARIB_STD_B25_MAIL_MESSAGE *m)
